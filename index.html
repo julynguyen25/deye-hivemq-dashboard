@@ -24,7 +24,24 @@ button{cursor:pointer;background:#159447;border-color:#159447;font-weight:bold}
 .energy{grid-column:1/-1}.energygrid{display:grid;grid-template-columns:repeat(4,1fr)}
 .tempgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
 .progress{height:10px;background:#172a38;border-radius:8px;overflow:hidden;margin-top:12px}.bar{height:100%;background:#38d65d;width:0}
-@media(max-width:700px){.config-grid,.cards{grid-template-columns:1fr}.energygrid,.tempgrid{grid-template-columns:1fr 1fr}.wrap{padding:10px}h1{font-size:25px}}
+#configPanel{transition:.2s}
+.config-actions{display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap}
+.secondary{background:#203445;border-color:#38556b}
+.remember{display:flex;align-items:center;gap:6px;font-size:12px;color:#b9c8d4}
+.remember input{width:auto;padding:0}
+.saved-note{font-size:12px;color:#79d99a;margin-left:auto}
+@media(max-width:700px){
+  .config-grid,.cards{grid-template-columns:1fr}
+  .energygrid,.tempgrid{grid-template-columns:1fr 1fr}
+  .wrap{padding:10px}
+  h1{font-size:25px}
+  .config-grid input,.config-grid button{width:100%;font-size:16px;padding:12px}
+  .config-actions{display:grid;grid-template-columns:1fr 1fr}
+  .config-actions .remember{grid-column:1/-1}
+  .saved-note{margin-left:0}
+  .card{padding:13px}
+  .val{font-size:18px}
+}
 </style>
 </head>
 <body>
@@ -33,13 +50,20 @@ button{cursor:pointer;background:#159447;border-color:#159447;font-weight:bold}
 <div class="status"><span id="dot" class="dot"></span><span id="status">Disconnected</span></div>
 
 <div class="config">
-  <div class="config-grid">
-    <input id="host" value="91eae025fabc400281dcb17198853f74.s1.eu.hivemq.cloud" placeholder="HiveMQ WebSocket host">
-    <input id="user" value="Deye_ESP" placeholder="Username">
-    <input id="pass" type="password" placeholder="Password">
-    <button onclick="connectMQTT()">Connect</button>
+  <div id="configPanel">
+    <div class="config-grid">
+      <input id="host" value="91eae025fabc400281dcb17198853f74.s1.eu.hivemq.cloud" placeholder="HiveMQ WebSocket host" autocomplete="off">
+      <input id="user" value="Deye_ESP" placeholder="Username" autocomplete="username">
+      <input id="pass" type="password" placeholder="Password" autocomplete="current-password">
+      <button id="connectBtn" onclick="connectMQTT()">Connect</button>
+    </div>
+    <div class="config-actions">
+      <label class="remember"><input id="remember" type="checkbox"> Remember login on this device</label>
+      <button class="secondary" id="settingsBtn" type="button" onclick="toggleConfig()">Hide settings</button>
+      <span id="savedNote" class="saved-note"></span>
+    </div>
+    <div class="small">WebSocket TLS: wss://HOST:8884/mqtt &nbsp; | &nbsp; Subscribe: deye/inverter/#</div>
   </div>
-  <div class="small">WebSocket TLS: wss://HOST:8884/mqtt &nbsp; | &nbsp; Subscribe: deye/inverter/#</div>
 </div>
 
 <div class="cards">
@@ -107,15 +131,64 @@ button{cursor:pointer;background:#159447;border-color:#159447;font-weight:bold}
 <div style="text-align:center;margin-top:10px"><b>DC Temp:</b> <span id="dcT">-- °C</span> &nbsp;&nbsp; <b>AC Temp:</b> <span id="acT">-- °C</span></div>
 </section>
 </div>
+<div class="small" style="text-align:center;margin:14px 0 4px">
+  Credentials are stored only in this browser/device when “Remember login” is enabled.
+</div>
 </div>
 
 <script>
 let client=null;
 const d={};
 const base="deye/inverter/";
+const STORAGE_KEY="deyeHiveMQCredentials";
+
 function n(x){const v=parseFloat(x);return Number.isFinite(v)?v:null}
 function set(id,v,unit=""){document.getElementById(id).textContent=(v===null?"--":v)+unit}
 function suffix(topic){return topic.startsWith(base)?topic.slice(base.length):topic}
+
+function saveCredentials(){
+  if(document.getElementById("remember").checked){
+    const data={
+      host:document.getElementById("host").value.trim(),
+      user:document.getElementById("user").value.trim(),
+      pass:document.getElementById("pass").value
+    };
+    localStorage.setItem(STORAGE_KEY,JSON.stringify(data));
+    document.getElementById("savedNote").textContent="✓ Login saved on this device";
+  }else{
+    localStorage.removeItem(STORAGE_KEY);
+    document.getElementById("savedNote").textContent="";
+  }
+}
+
+function loadCredentials(){
+  try{
+    const raw=localStorage.getItem(STORAGE_KEY);
+    if(!raw)return false;
+    const data=JSON.parse(raw);
+    if(!data.host||!data.user||!data.pass)return false;
+    document.getElementById("host").value=data.host;
+    document.getElementById("user").value=data.user;
+    document.getElementById("pass").value=data.pass;
+    document.getElementById("remember").checked=true;
+    document.getElementById("savedNote").textContent="✓ Login saved on this device";
+    return true;
+  }catch(e){return false}
+}
+
+function toggleConfig(){
+  const panel=document.getElementById("configPanel");
+  const btn=document.getElementById("settingsBtn");
+  const hidden=panel.dataset.hidden==="1";
+  panel.dataset.hidden=hidden?"0":"1";
+  panel.querySelector(".config-grid").style.display=hidden?"":"none";
+  panel.querySelector(".small").style.display=hidden?"":"none";
+  const remember=document.getElementById("remember").closest(".remember");
+  const note=document.getElementById("savedNote");
+  remember.style.display=hidden?"":"none";
+  note.style.display=hidden?"":"none";
+  btn.textContent=hidden?"Hide settings":"Show settings";
+}
 
 function update(topic,payload){
   const s=suffix(topic); const v=n(payload); if(v===null)return;
@@ -163,28 +236,61 @@ function update(topic,payload){
   if(s==="inverter/ac_temp")set("acT",v.toFixed(1)," °C");
 }
 
-function connectMQTT(){
+function connectMQTT(auto=false){
   const host=document.getElementById("host").value.trim();
   const user=document.getElementById("user").value.trim();
   const pass=document.getElementById("pass").value;
-  if(!host||!user||!pass){alert("Nhập Host, Username và Password HiveMQ trước.");return}
+  if(!host||!user||!pass){
+    if(!auto)alert("Nhập Host, Username và Password HiveMQ trước.");
+    return;
+  }
+
+  saveCredentials();
   if(client)try{client.end(true)}catch(e){}
-  document.getElementById("status").textContent="Connecting...";
+
+  document.getElementById("status").textContent=auto?"Auto connecting...":"Connecting...";
   document.getElementById("dot").className="dot";
+  document.getElementById("connectBtn").textContent="Connecting...";
+
   client=mqtt.connect("wss://"+host+":8884/mqtt",{
-    username:user,password:pass,clientId:"deye-web-"+Math.random().toString(16).slice(2),
-    clean:true,connectTimeout:10000,reconnectPeriod:3000
+    username:user,
+    password:pass,
+    clientId:"deye-web-"+Math.random().toString(16).slice(2),
+    clean:true,
+    connectTimeout:10000,
+    reconnectPeriod:3000
   });
+
   client.on("connect",()=>{
     document.getElementById("status").textContent="HiveMQ connected";
     document.getElementById("dot").className="dot ok";
+    document.getElementById("connectBtn").textContent="Connected ✓";
     client.subscribe("deye/inverter/#",{qos:0});
+    // Hide connection details after a successful automatic/manual connection.
+    if(window.innerWidth<=700){
+      document.getElementById("settingsBtn").click();
+    }
   });
+
   client.on("message",(topic,msg)=>update(topic,msg.toString()));
   client.on("reconnect",()=>document.getElementById("status").textContent="Reconnecting...");
-  client.on("error",e=>document.getElementById("status").textContent="MQTT error: "+e.message);
-  client.on("close",()=>{document.getElementById("status").textContent="Disconnected";document.getElementById("dot").className="dot"});
+  client.on("error",e=>{
+    document.getElementById("status").textContent="MQTT error";
+    document.getElementById("connectBtn").textContent="Connect";
+  });
+  client.on("close",()=>{
+    document.getElementById("status").textContent="Disconnected";
+    document.getElementById("dot").className="dot";
+    document.getElementById("connectBtn").textContent="Connect";
+  });
 }
+
+window.addEventListener("DOMContentLoaded",()=>{
+  const hasSaved=loadCredentials();
+  if(hasSaved){
+    setTimeout(()=>connectMQTT(true),250);
+  }
+});
 </script>
 </body>
 </html>
