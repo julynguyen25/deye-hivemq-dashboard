@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Deye Inverter - MQTT Cloud Dashboard</title>
+<script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#06111b;color:#eef5ff;font-family:Arial,Helvetica,sans-serif}
+.wrap{max-width:1100px;margin:auto;padding:18px}
+h1{text-align:center;margin:4px 0 8px;font-size:32px}.status{text-align:center;margin-bottom:14px}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#f33;margin-right:6px}.ok{background:#35d06f}
+.config{background:#0b1b27;border:1px solid #263d4e;border-radius:12px;padding:14px;margin-bottom:14px}
+.config-grid{display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:8px}
+input,button{padding:10px;border-radius:7px;border:1px solid #40576a;background:#0d202e;color:#fff}
+button{cursor:pointer;background:#159447;border-color:#159447;font-weight:bold}
+.small{font-size:12px;color:#9db0c0;margin-top:8px}.cards{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.card{background:linear-gradient(145deg,#0a1924,#07131d);border:1px solid #263d4e;border-radius:14px;padding:16px;box-shadow:0 3px 15px #0004}
+.card h2{margin:0 0 8px;font-size:18px}.big{font-size:30px;font-weight:700;color:#39d65f}.accent{color:#42d35f}.warn{color:#ff4545}
+.cols3{display:grid;grid-template-columns:repeat(3,1fr);gap:0;border-top:1px solid #29404f;margin-top:10px}
+.metric{text-align:center;padding:12px 5px;border-right:1px solid #29404f}.metric:last-child{border:0}
+.val{font-size:20px;font-weight:bold}.lab{font-size:12px;color:#9fb0bd;margin-top:4px}
+.pv2{display:grid;grid-template-columns:1fr 1fr;gap:10px}.mini{border:1px solid #29404f;border-radius:10px;padding:12px}
+.energy{grid-column:1/-1}.energygrid{display:grid;grid-template-columns:repeat(4,1fr)}
+.tempgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.progress{height:10px;background:#172a38;border-radius:8px;overflow:hidden;margin-top:12px}.bar{height:100%;background:#38d65d;width:0}
+@media(max-width:700px){.config-grid,.cards{grid-template-columns:1fr}.energygrid,.tempgrid{grid-template-columns:1fr 1fr}.wrap{padding:10px}h1{font-size:25px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>Deye Inverter</h1>
+<div class="status"><span id="dot" class="dot"></span><span id="status">Disconnected</span></div>
+
+<div class="config">
+  <div class="config-grid">
+    <input id="host" value="91eae025fabc400281dcb17198853f74.s1.eu.hivemq.cloud" placeholder="HiveMQ WebSocket host">
+    <input id="user" value="Deye_ESP" placeholder="Username">
+    <input id="pass" type="password" placeholder="Password">
+    <button onclick="connectMQTT()">Connect</button>
+  </div>
+  <div class="small">WebSocket TLS: wss://HOST:8884/mqtt &nbsp; | &nbsp; Subscribe: deye/inverter/#</div>
+</div>
+
+<div class="cards">
+<section class="card">
+<h2>☀️ PV GENERATION</h2><div class="big" id="pvTotalPower">-- W</div>
+<div class="pv2">
+<div class="mini"><b>☀ PV1</b><div class="val accent" id="pv1Power">-- W</div><div id="pv1VA">-- V / -- A</div></div>
+<div class="mini"><b>☀ PV2</b><div class="val accent" id="pv2Power">-- W</div><div id="pv2VA">-- V / -- A</div></div>
+</div>
+<div style="text-align:center;margin-top:12px">PV TOTAL <div class="big" style="font-size:25px" id="pvTotal2">-- W</div></div>
+</section>
+
+<section class="card">
+<h2>⚡ GRID</h2><div class="big" id="gridPower">-- W</div><div>Lưới điện</div>
+<div class="cols3">
+<div class="metric"><div class="val" id="gridV">-- V</div><div class="lab">Voltage</div></div>
+<div class="metric"><div class="val" id="gridA">-- A</div><div class="lab">Current</div></div>
+<div class="metric"><div class="val" id="gridHz">-- Hz</div><div class="lab">Frequency</div></div>
+</div></section>
+
+<section class="card">
+<h2>🔋 BATTERY</h2><div class="big" id="soc">-- %</div>
+<div class="cols3" style="grid-template-columns:repeat(4,1fr)">
+<div class="metric"><div class="val" id="batV">-- V</div><div class="lab">Voltage</div></div>
+<div class="metric"><div class="val" id="batA">-- A</div><div class="lab">Current</div></div>
+<div class="metric"><div class="val" id="batW">-- W</div><div class="lab">Power</div></div>
+<div class="metric"><div class="val warn" id="batT">-- °C</div><div class="lab">Temp</div></div>
+</div><div class="progress"><div class="bar" id="bar"></div></div>
+</section>
+
+<section class="card">
+<h2>🏠 LOAD</h2><div class="big" id="loadPower">-- W</div>
+<div class="cols3">
+<div class="metric"><div class="val" id="loadV">-- V</div><div class="lab">Voltage</div></div>
+<div class="metric"><div class="val" id="loadA">-- A</div><div class="lab">Current</div></div>
+<div class="metric"><div class="val" id="loadHz">-- Hz</div><div class="lab">Frequency</div></div>
+</div></section>
+
+<section class="card" style="grid-column:1/-1;text-align:center">
+<h2>▣ ENERGY TODAY</h2><div class="energygrid">
+<div class="metric"><div id="pvToday" class="val">-- kWh</div><div class="lab">PV today</div></div>
+<div class="metric"><div id="pvTotalEnergy" class="val">-- kWh</div><div class="lab">PV total</div></div>
+<div class="metric"><div id="gridPurchase" class="val">-- kWh</div><div class="lab">Grid purchase</div></div>
+<div class="metric"><div id="gridSold" class="val">-- kWh</div><div class="lab">Grid sold</div></div>
+</div></section>
+
+<section class="card"><h2>🔋 BATTERY ENERGY</h2><div class="cols3" style="grid-template-columns:1fr 1fr">
+<div class="metric"><div id="chargeToday" class="val accent">-- kWh</div><div class="lab">↑ Charge today</div></div>
+<div class="metric"><div id="dischargeToday" class="val" style="color:#ff7b18">-- kWh</div><div class="lab">↓ Discharge today</div></div>
+</div></section>
+
+<section class="card"><h2>🌡 TEMPERATURE SENSORS</h2>
+<div class="tempgrid">
+<div class="mini">Inverter (T1)<b style="float:right" id="t1">-- °C</b></div>
+<div class="mini">Ngoài trời (T2)<b style="float:right" id="t2">-- °C</b></div>
+<div class="mini">Tầng 3 (T3)<b style="float:right" id="t3">-- °C</b></div>
+</div></section>
+
+<section class="card" style="grid-column:1/-1"><h2>⚙ INVERTER</h2>
+<div class="cols3">
+<div class="metric"><div class="val" id="invV">-- V</div><div class="lab">Voltage</div></div>
+<div class="metric"><div class="val" id="invA">-- A</div><div class="lab">Current</div></div>
+<div class="metric"><div class="val" id="invHz">-- Hz</div><div class="lab">Frequency</div></div>
+</div>
+<div style="text-align:center;margin-top:10px"><b>DC Temp:</b> <span id="dcT">-- °C</span> &nbsp;&nbsp; <b>AC Temp:</b> <span id="acT">-- °C</span></div>
+</section>
+</div>
+</div>
+
+<script>
+let client=null;
+const d={};
+const base="deye/inverter/";
+function n(x){const v=parseFloat(x);return Number.isFinite(v)?v:null}
+function set(id,v,unit=""){document.getElementById(id).textContent=(v===null?"--":v)+unit}
+function suffix(topic){return topic.startsWith(base)?topic.slice(base.length):topic}
+
+function update(topic,payload){
+  const s=suffix(topic); const v=n(payload); if(v===null)return;
+  d[s]=v;
+  // Flexible matching: works with the topic names used by the ESP32 project.
+  if(s==="pv1/voltage")set("pv1VA",`${v.toFixed(1)} V / ${(d["pv1/current"]??NaN).toFixed(2)} A`,"");
+  if(s==="pv1/current")set("pv1VA",`${(d["pv1/voltage"]??NaN).toFixed(1)} V / ${v.toFixed(2)} A`,"");
+  if(s==="pv1/power")set("pv1Power",v.toFixed(0)," W");
+  if(s==="pv2/voltage")set("pv2VA",`${v.toFixed(1)} V / ${(d["pv2/current"]??NaN).toFixed(2)} A`,"");
+  if(s==="pv2/current")set("pv2VA",`${(d["pv2/voltage"]??NaN).toFixed(1)} V / ${v.toFixed(2)} A`,"");
+  if(s==="pv2/power")set("pv2Power",v.toFixed(0)," W");
+  if(s==="pv1/power"||s==="pv2/power"){let t=(d["pv1/power"]||0)+(d["pv2/power"]||0);set("pvTotalPower",t.toFixed(0)," W");set("pvTotal2",t.toFixed(0)," W")}
+
+  if(s==="grid/voltage")set("gridV",v.toFixed(1)," V");
+  if(s==="grid/current")set("gridA",v.toFixed(2)," A");
+  if(s==="grid/frequency")set("gridHz",v.toFixed(2)," Hz");
+  if(s==="grid/power")set("gridPower",v.toFixed(0)," W");
+
+  if(s==="battery/voltage")set("batV",v.toFixed(1)," V");
+  if(s==="battery/current")set("batA",v.toFixed(2)," A");
+  if(s==="battery/power")set("batW",v.toFixed(0)," W");
+  if(s==="battery/soc")set("soc",v.toFixed(0)," %"),document.getElementById("bar").style.width=Math.max(0,Math.min(100,v))+"%";
+  if(s==="battery/temperature"||s==="battery/temp")set("batT",v.toFixed(1)," °C");
+
+  if(s==="load/power")set("loadPower",v.toFixed(0)," W");
+  if(s==="load/voltage")set("loadV",v.toFixed(1)," V");
+  if(s==="load/current")set("loadA",v.toFixed(2)," A");
+  if(s==="load/frequency")set("loadHz",v.toFixed(2)," Hz");
+
+  if(s==="energy/pv_today")set("pvToday",v.toFixed(1)," kWh");
+  if(s==="energy/pv_total")set("pvTotalEnergy",v.toFixed(1)," kWh");
+  if(s==="energy/grid_purchase_today"||s==="energy/grid_purchase")set("gridPurchase",v.toFixed(1)," kWh");
+  if(s==="energy/grid_sold_today"||s==="energy/grid_sold")set("gridSold",v.toFixed(1)," kWh");
+  if(s==="battery/charge_today")set("chargeToday",v.toFixed(1)," kWh");
+  if(s==="battery/discharge_today")set("dischargeToday",v.toFixed(1)," kWh");
+
+  if(s==="temperature/inverter")set("t1",v.toFixed(1)," °C");
+  if(s==="temperature/outdoor")set("t2",v.toFixed(1)," °C");
+  if(s==="temperature/t3")set("t3",v.toFixed(1)," °C");
+
+  if(s==="inverter/voltage")set("invV",v.toFixed(1)," V");
+  if(s==="inverter/current")set("invA",v.toFixed(2)," A");
+  if(s==="inverter/frequency")set("invHz",v.toFixed(2)," Hz");
+  if(s==="inverter/dc_temp")set("dcT",v.toFixed(1)," °C");
+  if(s==="inverter/ac_temp")set("acT",v.toFixed(1)," °C");
+}
+
+function connectMQTT(){
+  const host=document.getElementById("host").value.trim();
+  const user=document.getElementById("user").value.trim();
+  const pass=document.getElementById("pass").value;
+  if(!host||!user||!pass){alert("Nhập Host, Username và Password HiveMQ trước.");return}
+  if(client)try{client.end(true)}catch(e){}
+  document.getElementById("status").textContent="Connecting...";
+  document.getElementById("dot").className="dot";
+  client=mqtt.connect("wss://"+host+":8884/mqtt",{
+    username:user,password:pass,clientId:"deye-web-"+Math.random().toString(16).slice(2),
+    clean:true,connectTimeout:10000,reconnectPeriod:3000
+  });
+  client.on("connect",()=>{
+    document.getElementById("status").textContent="HiveMQ connected";
+    document.getElementById("dot").className="dot ok";
+    client.subscribe("deye/inverter/#",{qos:0});
+  });
+  client.on("message",(topic,msg)=>update(topic,msg.toString()));
+  client.on("reconnect",()=>document.getElementById("status").textContent="Reconnecting...");
+  client.on("error",e=>document.getElementById("status").textContent="MQTT error: "+e.message);
+  client.on("close",()=>{document.getElementById("status").textContent="Disconnected";document.getElementById("dot").className="dot"});
+}
+</script>
+</body>
+</html>
